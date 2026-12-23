@@ -368,7 +368,7 @@ export class XcodeBridgeController {
       const next = new McpStdioSession({
         ...(this.bridgeCommand ? { command: this.bridgeCommand } : {}),
         ...(this.bridgeArgs ? { args: this.bridgeArgs } : {}),
-        ...(this.bridgeCommand ? {} : { xcodePid: picked.pid }),
+        ...(this.bridgeCommand || (picked.source !== 'explicit' && picked.source !== 'env') ? {} : { xcodePid: picked.pid }),
         defaultCallTimeoutMs: this.callTimeoutMs,
         onClose: (reason: string) => {
           if (this.session === next) {
