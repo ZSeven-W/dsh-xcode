@@ -489,7 +489,7 @@ var McpStdioSession = class {
         capabilities: {},
         clientInfo: {
           name: "@zseven-w/dsh-xcode",
-          version: "0.1.0-rc.4"
+          version: "0.1.0-rc.5"
         }
       },
       this.handshakeTimeoutMs,
@@ -831,6 +831,16 @@ function extractDiagnosticItems(result) {
 function normalizePathForMatch(p) {
   return resolve2(p).replace(/\/+$/u, "").toLowerCase();
 }
+function resolveBridgePidPolicy(picked) {
+  if (picked.pid === void 0) return { retryWithoutPid: false };
+  if (picked.source === "explicit" || picked.source === "env") {
+    return { initialPid: picked.pid, retryWithoutPid: false };
+  }
+  if (picked.source === "xcode-select") {
+    return { initialPid: picked.pid, retryWithoutPid: true };
+  }
+  return { retryWithoutPid: false };
+}
 var XcodeBridgeController = class {
   configuredPid;
   callTimeoutMs;
@@ -860,7 +870,7 @@ var XcodeBridgeController = class {
   }
   peerSnapshot() {
     return {
-      version: "0.1.0-rc.4",
+      version: "0.1.0-rc.5",
       connected: this.session?.isAlive === true,
       mcpbridgeAvailable: this.lastEnv?.bridge.available ?? process.platform === "darwin",
       ...this.lastEnv?.xcodeVersion?.version ? { xcodeVersion: this.lastEnv.xcodeVersion.version } : {},
@@ -908,25 +918,44 @@ var XcodeBridgeController = class {
         });
         this.session = null;
       }
-      const next = new McpStdioSession({
-        ...this.bridgeCommand ? { command: this.bridgeCommand } : {},
-        ...this.bridgeArgs ? { args: this.bridgeArgs } : {},
-        ...this.bridgeCommand ? {} : { xcodePid: picked.pid },
-        defaultCallTimeoutMs: this.callTimeoutMs,
-        onClose: (reason) => {
-          if (this.session === next) {
-            this.session = null;
-            this.lastErrorText = reason;
+      const { initialPid, retryWithoutPid } = this.bridgeCommand ? { initialPid: void 0, retryWithoutPid: false } : resolveBridgePidPolicy(picked);
+      const connectAttempt = async (xcodePid) => {
+        const candidate = new McpStdioSession({
+          ...this.bridgeCommand ? { command: this.bridgeCommand } : {},
+          ...this.bridgeArgs ? { args: this.bridgeArgs } : {},
+          ...xcodePid !== void 0 ? { xcodePid } : {},
+          defaultCallTimeoutMs: this.callTimeoutMs,
+          onClose: (reason) => {
+            if (this.session === candidate) {
+              this.session = null;
+              this.lastErrorText = reason;
+            }
           }
+        });
+        try {
+          await candidate.connect(options.signal);
+          const tools = await candidate.listTools({ signal: options.signal });
+          return { session: candidate, tools };
+        } catch (error) {
+          await candidate.close().catch(() => {
+          });
+          throw error;
         }
-      });
-      await next.connect(options.signal);
-      const tools = await next.listTools({ signal: options.signal });
-      this.session = next;
+      };
+      let connected;
+      try {
+        connected = await connectAttempt(initialPid);
+      } catch (firstError) {
+        if (!retryWithoutPid || options.signal?.aborted) {
+          throw firstError;
+        }
+        connected = await connectAttempt(void 0);
+      }
+      this.session = connected.session;
       this.sessionPid = picked.pid;
-      this.lastTools = tools;
+      this.lastTools = connected.tools;
       this.lastErrorText = void 0;
-      return next;
+      return connected.session;
     })();
     this.connecting = connectTask;
     try {
@@ -1418,7 +1447,7 @@ async function exportAppleSkillsFromXcode(options) {
 
 // src/mcp-server.ts
 var MCP_SERVER_NAME = "dsh-xcode";
-var MCP_SERVER_VERSION = "0.1.0-rc.4";
+var MCP_SERVER_VERSION = "0.1.0-rc.5";
 var MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
 var workspaceDirProperty = {
   type: "string",

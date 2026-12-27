@@ -275,6 +275,31 @@ function normalizePathForMatch(p: string): string {
   return resolve(p).replace(/\/+$/u, '').toLowerCase()
 }
 
+/**
+ * Decide whether to pass `MCP_XCODE_PID` when spawning `xcrun mcpbridge`.
+ *
+ * On Xcode 27.3+, explicitly setting `MCP_XCODE_PID` can cause `mcpbridge` to
+ * drop the Xcode tool-service connection during `tools/list`. When only a
+ * single Xcode instance is running (`source === 'single'`), omit the env var
+ * and let `mcpbridge` attach natively; when multiple instances are running and
+ * one matched `xcode-select`, try the selected PID first and allow a single
+ * retry without `MCP_XCODE_PID`. Explicit / env-supplied PIDs are always
+ * respected verbatim.
+ */
+export function resolveBridgePidPolicy(picked: {
+  pid?: number
+  source?: 'explicit' | 'env' | 'single' | 'xcode-select'
+}): { initialPid?: number; retryWithoutPid: boolean } {
+  if (picked.pid === undefined) return { retryWithoutPid: false }
+  if (picked.source === 'explicit' || picked.source === 'env') {
+    return { initialPid: picked.pid, retryWithoutPid: false }
+  }
+  if (picked.source === 'xcode-select') {
+    return { initialPid: picked.pid, retryWithoutPid: true }
+  }
+  return { retryWithoutPid: false }
+}
+
 export class XcodeBridgeController {
   private readonly configuredPid?: number
   private readonly callTimeoutMs: number
@@ -308,7 +333,7 @@ export class XcodeBridgeController {
 
   peerSnapshot() {
     return {
-      version: '0.1.0-rc.4',
+      version: '0.1.0-rc.5',
       connected: this.session?.isAlive === true,
       mcpbridgeAvailable: this.lastEnv?.bridge.available ?? (process.platform === 'darwin'),
       ...(this.lastEnv?.xcodeVersion?.version ? { xcodeVersion: this.lastEnv.xcodeVersion.version } : {}),
@@ -365,25 +390,48 @@ export class XcodeBridgeController {
         await this.session.close().catch(() => {})
         this.session = null
       }
-      const next = new McpStdioSession({
-        ...(this.bridgeCommand ? { command: this.bridgeCommand } : {}),
-        ...(this.bridgeArgs ? { args: this.bridgeArgs } : {}),
-        ...(this.bridgeCommand ? {} : { xcodePid: picked.pid }),
-        defaultCallTimeoutMs: this.callTimeoutMs,
-        onClose: (reason: string) => {
-          if (this.session === next) {
-            this.session = null
-            this.lastErrorText = reason
-          }
-        },
-      })
-      await next.connect(options.signal)
-      const tools = await next.listTools({ signal: options.signal })
-      this.session = next
+      const { initialPid, retryWithoutPid } = this.bridgeCommand
+        ? { initialPid: undefined, retryWithoutPid: false }
+        : resolveBridgePidPolicy(picked)
+
+      const connectAttempt = async (xcodePid: number | undefined): Promise<{ session: McpStdioSession; tools: McpToolSchema[] }> => {
+        const candidate = new McpStdioSession({
+          ...(this.bridgeCommand ? { command: this.bridgeCommand } : {}),
+          ...(this.bridgeArgs ? { args: this.bridgeArgs } : {}),
+          ...(xcodePid !== undefined ? { xcodePid } : {}),
+          defaultCallTimeoutMs: this.callTimeoutMs,
+          onClose: (reason: string) => {
+            if (this.session === candidate) {
+              this.session = null
+              this.lastErrorText = reason
+            }
+          },
+        })
+        try {
+          await candidate.connect(options.signal)
+          const tools = await candidate.listTools({ signal: options.signal })
+          return { session: candidate, tools }
+        } catch (error) {
+          await candidate.close().catch(() => {})
+          throw error
+        }
+      }
+
+      let connected: { session: McpStdioSession; tools: McpToolSchema[] }
+      try {
+        connected = await connectAttempt(initialPid)
+      } catch (firstError) {
+        if (!retryWithoutPid || options.signal?.aborted) {
+          throw firstError
+        }
+        connected = await connectAttempt(undefined)
+      }
+
+      this.session = connected.session
       this.sessionPid = picked.pid
-      this.lastTools = tools
+      this.lastTools = connected.tools
       this.lastErrorText = undefined
-      return next
+      return connected.session
     })()
 
     this.connecting = connectTask

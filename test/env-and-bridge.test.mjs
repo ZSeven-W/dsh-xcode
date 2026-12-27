@@ -15,6 +15,7 @@ import {
 import {
   extractDiagnosticItems,
   parseXcodeWindows,
+  resolveBridgePidPolicy,
   WORKBENCH_STATE_FILE,
   XcodeBridgeController,
 } from '../src/bridge.ts'
@@ -377,4 +378,12 @@ test('Apple SKILL.md parser, exporter, peer registry, and Host entry apply() wor
   } finally {
     await rm(tempRoot, { recursive: true, force: true })
   }
+})
+
+test('resolveBridgePidPolicy omits MCP_XCODE_PID for single auto-picked Xcode and retries xcode-select without PID', () => {
+  assert.deepEqual(resolveBridgePidPolicy({ pid: 1001, source: 'single' }), { retryWithoutPid: false })
+  assert.deepEqual(resolveBridgePidPolicy({ pid: 1002, source: 'explicit' }), { initialPid: 1002, retryWithoutPid: false })
+  assert.deepEqual(resolveBridgePidPolicy({ pid: 1003, source: 'env' }), { initialPid: 1003, retryWithoutPid: false })
+  assert.deepEqual(resolveBridgePidPolicy({ pid: 1004, source: 'xcode-select' }), { initialPid: 1004, retryWithoutPid: true })
+  assert.deepEqual(resolveBridgePidPolicy({}), { retryWithoutPid: false })
 })
