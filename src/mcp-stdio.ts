@@ -320,7 +320,7 @@ export class McpStdioSession {
         capabilities: {},
         clientInfo: {
           name: '@zseven-w/dsh-xcode',
-          version: '0.1.0-rc.5',
+          version: '0.1.0-rc.6',
         },
       },
       this.handshakeTimeoutMs,

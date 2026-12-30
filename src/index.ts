@@ -72,10 +72,17 @@ export function apply(ctx: any, config: Config = {}): () => Promise<void> {
   const autoSyncSkills = config.autoSyncSkills !== false
 
   let attachments: any
+  let jobs: any
   ctx.inject(['attachments'], (child: any) => {
     attachments = child.attachments
     child.effect(() => () => { attachments = undefined })
   })
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['jobs'], (child: any) => {
+      jobs = child.jobs
+      child.effect(() => () => { jobs = undefined })
+    })
+  }
 
   const unregisterPeer = registerXcodePeer(() => controller.peerSnapshot())
   const disposers: Array<() => void | Promise<void>> = [unregisterPeer]
@@ -284,12 +291,17 @@ export function apply(ctx: any, config: Config = {}): () => Promise<void> {
         type: 'string',
         description: 'Optional text/regex filter for `build_log`.',
       },
+      background: {
+        type: 'boolean',
+        description: 'When true and DSH background jobs (`ctx.jobs`) are available, run `build`, `run_all_tests`, '
+          + 'or `run_some_tests` asynchronously and return immediately with `{ state: "queued", jobId }`.',
+      },
     },
     timeoutMs: 300_000,
     output: {
       schema: jsonSchema,
       render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-      presentationMeta: (_args: any, value: any) => value?.cwd ? presentation('build', value.cwd, { ok: value.ok, action: value.action }) : undefined,
+      presentationMeta: (_args: any, value: any) => value?.cwd ? presentation('build', value.cwd, { ok: value.ok, action: value.action, ...(value.jobId ? { jobId: value.jobId } : {}) }) : undefined,
     },
     async execute(args: any, exec: any) {
       const cwd = await resolveCwd(exec)
@@ -304,6 +316,53 @@ export function apply(ctx: any, config: Config = {}): () => Promise<void> {
         }
       } else if (Array.isArray(args?.tests)) {
         parsedTests = args.tests
+      }
+      const isLongAction = args.action === 'build' || args.action === 'run_all_tests' || args.action === 'run_some_tests'
+      if (args?.background === true && isLongAction && jobs !== undefined && typeof jobs.start === 'function') {
+        const jobId = jobs.start({
+          kind: 'xcode-build',
+          label: `Xcode ${args.action} (${basename(cwd)})`,
+          ...(exec?.agent?.id !== undefined ? { owner: exec.agent.id } : {}),
+          ...(exec?.callId !== undefined
+            ? { toolCall: { callId: exec.callId, rootCallId: exec.rootCallId ?? exec.callId } }
+            : {}),
+          run: (job: any) => {
+            const ctrl = new AbortController()
+            job.updateProgress(`Running Xcode ${args.action} in ${basename(cwd)}…`)
+            const done = controller.buildOrTest({
+              action: args.action,
+              tests: parsedTests,
+              projectPath: args?.projectPath,
+              tabIdentifier: args?.tabIdentifier,
+              severity: args?.severity,
+              pattern: args?.pattern,
+              cwd,
+              signal: ctrl.signal,
+            }).then(
+              res => ({
+                status: 'completed' as const,
+                ...(res?.text ? { detail: String(res.text).slice(0, 300) } : {}),
+                result: JSON.stringify({ cwd, ...res }, null, 2),
+              }),
+              (error: unknown) => ({
+                status: ctrl.signal.aborted ? 'killed' as const : 'failed' as const,
+                detail: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+              }),
+            )
+            return {
+              cancel: (reason?: string) => { ctrl.abort(reason) },
+              done,
+            }
+          },
+        })
+        return {
+          cwd,
+          action: args.action,
+          state: 'queued',
+          jobId,
+          ok: true,
+          summary: `Queued Xcode ${args.action} as background job ${jobId}.`,
+        }
       }
       const res = await controller.buildOrTest({
         action: args.action,

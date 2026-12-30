@@ -411,8 +411,16 @@ interface ResourceTabInjected {
 }
 
 function ResourceWorkbenchTab(props: any) {
-  const { address, t, readBytes, runCommand } = props as { address: string; t: T } & ResourceTabInjected
-  const parsed = parseWorkbenchAddress(String(address ?? ''))
+  const { address, useTabInfo, t, readBytes, runCommand } = props as {
+    address?: string
+    useTabInfo?: () => { tab?: { contentId?: string; navigation?: { address?: string } } }
+    t: T
+  } & ResourceTabInjected
+  const tabInfo = typeof useTabInfo === 'function' ? useTabInfo() : undefined
+  const resolvedAddress = String(
+    tabInfo?.tab?.contentId ?? tabInfo?.tab?.navigation?.address ?? address ?? '',
+  )
+  const parsed = parseWorkbenchAddress(resolvedAddress)
   return (
     <WorkbenchCore
       sessionId={parsed?.sessionId ?? ''}
@@ -447,15 +455,17 @@ interface RowInjected {
 }
 
 function XcodeToolRow(props: any) {
-  const { block, sessionId, t, openWorkbench } = props as {
+  const { phase, block, sessionId, t, openWorkbench } = props as {
+    phase?: string
+    toolName?: string
     block: any
     sessionId: string
     t: T
   } & RowInjected
-  const toolName = String(block?.toolName ?? block?.name ?? '')
-  const meta = block?.presentationMeta
+  const toolName = String(props.toolName ?? block?.toolName ?? block?.name ?? '')
+  const meta = block?.meta ?? block?.presentationMeta
   const cwd = typeof meta?.cwd === 'string' ? meta.cwd : undefined
-  const settled = block?.status === 'completed' || block?.status === 'error' || block?.isError === true
+  const settled = phase === 'result' || block?.status === 'completed' || block?.status === 'error' || block?.isError === true
   const failed = block?.status === 'error' || block?.isError === true
 
   useEffect(() => {

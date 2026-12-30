@@ -1,7 +1,8 @@
 {
   "name": "@zseven-w/dsh-xcode",
-  "version": "0.1.0-rc.5",
-  "description": "DeepSeek Harness (DSH) plugin for Apple's official Xcode MCP bridge (xcrun mcpbridge) and Apple Skills — sub-second single-file compiler diagnostics, native SwiftUI #Preview rendering, warm scheme builds and tests, local Apple documentation search, and live pairing with dsh-ios.",
+  "version": "0.1.0-rc.6",
+  "description": "DeepSeek Harness (DSH) plugin for Apple's official Xcode MCP bridge (xcrun mcpbridge) and Apple Skills — sub-second single-file compiler diagnostics, native SwiftUI #Preview rendering, warm scheme builds and background jobs, local Apple documentation search, and live pairing with dsh-ios.",
+  "icon": "./icon.svg",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -111,7 +112,8 @@
         "commands",
         "skills",
         "attachments",
-        "llm"
+        "llm",
+        "jobs"
       ],
       "requiredPackages": {
         "@deepseek-ai/dsh-tools": "0.2.1-rc.5"
